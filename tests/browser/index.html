@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>http-backend-fetch cases</title>
+<script>
+const worker = new Worker('worker.js');
+const waiting = [];
+worker.onmessage = ({ data }) => waiting.shift()(data);
+worker.onerror = ({ message }) => waiting.shift()({ failed: message });
+window.op = (op, args) => new Promise((resolve) => { waiting.push(resolve); worker.postMessage({ op, args }); });
+</script>
