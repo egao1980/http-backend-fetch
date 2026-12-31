@@ -27,17 +27,17 @@ JS-BRIDGE-PROTOCOL:*JS-BRIDGE*."))
 (defmethod hp:send ((backend fetch-backend) client request &key)
   (let ((token (hp:http-request-token request)))
     (when token (event:check-cancel token)))
-  (let ((payload (browser-request client request :blocking t)))
+  (multiple-value-bind (payload body) (browser-request client request :blocking t)
     (hp:call-with-retry
      request client
      (lambda ()
-       (let* ((answer (call-browser client "http.send" payload))
-              (octets (decode-body (gethash "body" answer))))
-         (make-response answer
-                        (if (hp:http-request-want-stream request)
-                            (hp:make-octet-input-stream octets)
-                            octets)
-                        client request))))))
+       (multiple-value-bind (answer octets) (call-browser client "http.send" payload body)
+         (let ((octets (whole-body octets)))
+           (make-response answer
+                          (if (hp:http-request-want-stream request)
+                              (hp:make-octet-input-stream octets)
+                              octets)
+                          client request)))))))
 
 ;;; Not blocking: fetch, whose results are later messages.
 
@@ -67,8 +67,9 @@ FAILURE to who waits: the reader of the body, else the error callback."
           ((handle-body handle) (fail-body (handle-body handle) failure))
           (t (funcall (handle-on-error handle) failure)))))
 
-(defun receive (handle result client request callback)
-  "Take RESULT, a result of http.fetch."
+(defun receive (handle result octets client request callback)
+  "Take RESULT, a result of http.fetch, and the OCTETS that came with it: a whole response,
+or of a streamed one first the response, then the chunks, then a result without octets."
   (flet ((respond (body)
            (let ((response (handler-case (make-response result body client request)
                              (hp:http-error (failure)
@@ -79,15 +80,15 @@ FAILURE to who waits: the reader of the body, else the error callback."
                    (setf (handle-body handle) body)
                    (end-exchange handle))
                (funcall callback response)))))
-    (let ((body (gethash "body" result)))
-      (cond ((gethash "end" result)
-             (end-exchange handle)
-             (hp:close-body-pipe (handle-body handle)))
-            ((handle-body handle)
-             (hp:write-body-pipe (handle-body handle) (decode-body body)))
-            (body (respond (decode-body body)))
-            (t (respond (make-instance 'fetch-body-stream
-                                       :on-close (lambda () (end-exchange handle)))))))))
+    (cond ((and (handle-body handle) octets)
+           (hp:write-body-pipe (handle-body handle) (first octets)))
+          ((handle-body handle)
+           (end-exchange handle)
+           (hp:close-body-pipe (handle-body handle)))
+          ((hp:http-request-want-stream request)
+           (respond (make-instance 'fetch-body-stream
+                                   :on-close (lambda () (end-exchange handle)))))
+          (t (respond (whole-body octets))))))
 
 (defmethod hp:send-async ((backend fetch-backend) client request &key callback error-callback)
   (let* ((token (hp:http-request-token request))
@@ -96,12 +97,13 @@ FAILURE to who waits: the reader of the body, else the error callback."
          (reason (and token (event:cancel-token-reason token))))
     (if reason
         (end-exchange handle reason)
-        (let ((payload (browser-request client request)))
+        (multiple-value-bind (payload body) (browser-request client request)
           (setf (handle-call handle)
                 (bridge:js-call-async
                  "http.fetch" payload
-                 (lambda (result)
-                   (receive handle result client request (or callback #'identity)))
+                 (lambda (result &optional octets)
+                   (receive handle result octets client request (or callback #'identity)))
+                 :octets body
                  :error-callback
                  (lambda (failure)
                    (end-exchange handle (failure-condition failure client)))

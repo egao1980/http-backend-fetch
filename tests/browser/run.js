@@ -2,6 +2,7 @@
 //
 //   node run.js SITE                                     under Node.js: what needs no browser
 //   node --experimental-websocket run.js SITE BROWSER    in BROWSER (Edge, Chrome), headless
+//   ... run.js SITE BROWSER --measure                    what bodies cost, in place of the cases
 //
 // SITE is what build.sh made.
 'use strict';
@@ -13,6 +14,7 @@ const { start } = require('./server.js');
 
 const site = path.resolve(process.argv[2]);
 const browser = process.argv[3];
+const measuring = process.argv[4] === '--measure';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // The image in this process.
@@ -21,7 +23,7 @@ async function inNode() {
   require(path.join(site, 'js-bridge.js'));
   require(path.join(site, 'http-fetch.js'));
   jsBridge.register('cases.sleep', sleep);
-  const miser = await createMiser({ hostFunctions: jsBridge.hostFunctions });
+  const miser = jsBridge.attach(await createMiser({ hostFunctions: jsBridge.hostFunctions }));
   miser.boot(fs.readFileSync(path.join(site, 'cases.mir')));
   miser.call('http-fetch-cases:start', '');
   const entry = (text) => miser.call('http-fetch-cases:entry', text);
@@ -89,11 +91,55 @@ async function inBrowser(base) {
         if (failed) throw new Error(failed);
         return value;
       },
+      // An operation's time as the page sees it, and its value.
+      timed: (op, args) => evaluate(`(async () => {
+        const began = performance.now();
+        const { value } = await op(${JSON.stringify(op)}, ${JSON.stringify(args)});
+        return [performance.now() - began, value];
+      })()`),
       close: async () => { socket.close(); await close(); },
     };
   } catch (error) {
     await close();
     throw error;
+  }
+}
+
+// Medians of the time of one operation of the page, in ms, for bodies of OCTETS octets.
+async function measure(image, base) {
+  const median = (values) => values.sort((a, b) => a - b)[values.length >> 1];
+  const timed = async (runs, op, path, octets) => {
+    const times = [];
+    for (let i = 0; i < runs; i++) {
+      const [ms, got] = await image.timed(op, path);
+      if (got !== octets) throw new Error(`${op} ${path}: ${got} octets`);
+      times.push(ms);
+    }
+    return median(times);
+  };
+  const MiB = 1 << 20;
+  const row = (what, ms, octets) =>
+    console.log(`  ${what.padEnd(34)} ${ms.toFixed(1).padStart(8)} ms${octets >= MiB ? `  ${(ms * MiB / octets).toFixed(1)} ms per MiB` : ''}`);
+  for (const octets of [100, 4096, MiB, 8 * MiB]) {
+    const runs = octets < MiB ? 101 : octets === MiB ? 7 : 3;
+    await image.op('prepare', { base, octets });
+    console.log(`${octets} octets, median of ${runs}`);
+    for (const kind of ['binary', 'text']) {
+      const path = `/payload/${kind}/${octets}`;
+      await image.op('download', path); // the server makes it
+      row(`response, ${kind}`, await timed(runs, 'download', path, octets), octets);
+    }
+    row('request body', await timed(runs, 'upload', '/length', octets), octets);
+    if (octets < MiB) continue;
+    const times = [];
+    for (let i = 0; i < runs; i++) {
+      await image.op('download-stream', `/payload/binary/${octets}`);
+      let report;
+      do { await sleep(25); report = await image.op('report'); } while (!report.done);
+      if (report.failures.length || Number(report.notes[0]) !== octets) throw new Error(JSON.stringify(report));
+      times.push(Number(report.notes[1]));
+    }
+    row('streamed response, binary', median(times), octets);
   }
 }
 
@@ -106,7 +152,8 @@ async function inBrowser(base) {
   try {
     image = await (browser ? inBrowser(server.base) : inNode());
     console.log(image.host);
-    for (const { name, needsBrowser } of await image.op('cases')) {
+    if (measuring) await measure(image, server.base);
+    else for (const { name, needsBrowser } of await image.op('cases')) {
       if (needsBrowser && !browser) { left++; continue; }
       await image.op('run', { name, base: server.base, other: server.other });
       let report;
@@ -124,6 +171,6 @@ async function inBrowser(base) {
     if (image) await image.close();
     server.close();
   }
-  console.log(`${passed} passed, ${failed} failed${left ? `, ${left} need a browser` : ''}`);
+  if (!measuring) console.log(`${passed} passed, ${failed} failed${left ? `, ${left} need a browser` : ''}`);
   process.exit(failed ? 1 : 0);
 })().catch((error) => { console.error('FAILED', error); process.exit(1); });

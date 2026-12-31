@@ -16,30 +16,39 @@
 (deftest what-the-browser-gets
   (with-browser ()
     (send :post "http://a.example/x" :params '(("q" . "a b")) :content (octets 0 255 10)
-                                     :headers '(("X-A" . "1")) :timeout 2.5)
+          :headers '(("X-A" . "1")) :timeout 2.5)
     (let ((args (sent)))
       (ok (equal "POST" (gethash "method" args)))
       (ok (search "http://a.example/x?q=a" (gethash "url" args)))
-      (ok (equal "AP8K" (gethash "body" args)))
+      (ok (equalp (list (octets 0 255 10)) *sent-octets*))
       (ok (equal "same-origin" (gethash "credentials" args)))
       (ok (= 2500 (gethash "timeoutMs" args)))
       (ok (equal '(("x-a" . "1")) (sent-headers))))
     (send :get "http://a.example/x")
-    (ok (eq :null (gethash "body" (sent))))
-    (ok (= 30000 (gethash "timeoutMs" (sent))) "http-protocol's default")))
+    (ok (null *sent-octets*))
+    (ok (= 30000 (gethash "timeoutMs" (sent))) "http-protocol's default")
+    (send :post "http://a.example/x" :content (octets))
+    (ok (equalp (list (octets)) *sent-octets*) "an empty body is a body")))
 
-(deftest a-binary-body-comes-as-base64
-  (with-browser (:send (constantly (answer 200 (object "base64" "AP8K"))))
-    (ok (equalp (octets 0 255 10) (hp:response-body (send :get "http://a.example/"))))))
+(deftest-parametrize a-binary-body-both-ways
+    ((native) :ids ("native" "base64")
+     (t)
+     (nil))
+  (with-browser (:native native :send (constantly (answer 200 (octets 0 255 10))))
+    (let ((response (send :post "http://a.example/" :content (octets 255 0))))
+      (ok (equalp (octets 0 255 10) (hp:response-body response)))
+      (ok (equalp (list (octets 255 0)) *sent-octets*)))))
 
 (deftest an-empty-body
-  (with-browser (:send (constantly (answer 204 "")))
-    (ok (equalp (octets) (hp:response-body (send :delete "http://a.example/"))))))
+  (dolist (sent (list "" nil))
+    (with-browser (:send (constantly (answer 204 sent)))
+      (let ((body (hp:response-body (send :delete "http://a.example/"))))
+        (ok (equalp (octets) body))
+        (ok (typep body '(vector (unsigned-byte 8))))))))
 
 (deftest bodies-of-the-protocol
   (with-browser ()
-    (flet ((body () (hp:coerce-to-octets
-                     (encoding-protocol:decode (gethash "body" (sent)) :encoding :base64)))
+    (flet ((body () (first *sent-octets*))
            (content-type () (cdr (assoc "content-type" (sent-headers) :test #'string=))))
       (send :post "http://a.example/" :form-data '(("a" . "1")))
       (ok (equalp (utf-8 "a=1") (body)))

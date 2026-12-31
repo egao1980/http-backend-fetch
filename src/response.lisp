@@ -23,17 +23,14 @@ function stays what it is: the file was not loaded."
             (t (make-condition 'hp:http-protocol-error
                                :message (format nil "~A: ~A" name message)))))))
 
-(defun call-browser (client name payload)
+(defun call-browser (client name payload &optional octets)
   "JS-CALL, with a failure signalled as FAILURE-CONDITION."
-  (handler-case (bridge:js-call name payload)
+  (handler-case (bridge:js-call name payload :octets octets)
     (bridge:js-call-error (failure) (error (failure-condition failure client)))))
 
-(defun decode-body (body)
-  "The octets of BODY, a body as js/http-fetch.js sends it."
-  (let ((text (gethash "text" body)))
-    (if text
-        (encoding-protocol:encode-to-octets text :encoding :utf-8)
-        (encoding-protocol:decode (gethash "base64" body) :encoding :base64))))
+(defun whole-body (octets)
+  "The body of a response that came whole with OCTETS, a list of at most one vector."
+  (or (first octets) (make-array 0 :element-type '(unsigned-byte 8))))
 
 (defun response-header-table (headers client)
   "HEADERS, an array of [name, value], as the table of an HTTP-RESPONSE. The browser has

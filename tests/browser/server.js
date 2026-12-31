@@ -18,6 +18,7 @@ async function read(request) {
 function start(site) {
   const aborted = new Set(); // ids of the streams whose client left before the end
   const attempts = new Map();
+  const payloads = new Map();
 
   async function answer(request, response, cors) {
     const url = new URL(request.url, 'http://x');
@@ -44,6 +45,14 @@ function start(site) {
       case 'echo': return send(200, body, { 'Content-Type': request.headers['content-type'] ?? 'application/octet-stream' });
       case 'json': return json({ slideshow: { title: 'parity' } });
       case 'bytes': return send(200, Buffer.from(Array.from({ length: Number(rest[0]) }, (_, i) => i % 256)));
+      case 'payload': { // payload/KIND/N: N octets, UTF-8 or not, made before they are measured
+        const key = url.pathname;
+        if (!payloads.has(key)) {
+          payloads.set(key, Buffer.alloc(Number(rest[1]), rest[0] === 'text' ? 'A line of text, \u00e9.\n' : Buffer.from([0xff, 0, 0x80, 7])));
+        }
+        return send(200, payloads.get(key));
+      }
+      case 'length': return send(200, String(body.length));
       case 'gzip': return send(200, zlib.gzipSync('{"gzipped": true}'), { 'Content-Encoding': 'gzip', 'Content-Type': 'application/json' });
       case 'deflate': return send(200, zlib.deflateSync('{"deflated": true}'), { 'Content-Encoding': 'deflate', 'Content-Type': 'application/json' });
       case 'brotli': return send(200, zlib.brotliCompressSync('{"brotli": true}'), { 'Content-Encoding': 'br', 'Content-Type': 'application/json' });
