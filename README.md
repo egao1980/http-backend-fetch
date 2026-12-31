@@ -51,7 +51,7 @@ The bridge carries JSON, so a body crosses it as text:
 | any other response | base64 | 2.4 s per MB |
 | request | base64 | 2.8 s per MB |
 
-Either way `response-body` is octets. A bridge that carries bytes would remove most of this: [js-bridge-protocol#BYTES](https://github.com/egao1980/js-bridge-protocol/issues/BYTES). A request body from a stream, a multipart or a content-coded one is read into memory first.
+Either way `response-body` is octets. A bridge that carries bytes would remove most of this: [js-bridge-protocol#4](https://github.com/egao1980/js-bridge-protocol/issues/4). A request body from a stream, a multipart or a content-coded one is read into memory first.
 
 ## What the browser decides
 
