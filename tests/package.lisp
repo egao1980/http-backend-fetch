@@ -24,16 +24,27 @@
   (encoding-protocol:encode-to-octets text :encoding :utf-8))
 
 (defun answer (status body &rest headers)
-  "A response as the browser's side sends it. BODY is a string (sent as text), an object, or
-NIL (no body: a streamed one)."
+  "A response as the browser's side sends it. BODY is a string or octets, which go beside it
+(see BODY-APART), or NIL (no body: a streamed one)."
   (let ((answer (object "status" status
                         "url" "http://a.example/final"
                         "headers" (coerce (loop for (name value) on headers by #'cddr
                                                 collect (vector name value))
                                           'vector))))
     (when body
-      (setf (gethash "body" answer) (if (stringp body) (object "text" body) body)))
+      (setf (gethash "body" answer) body))
     answer))
+
+(defun body-apart (result)
+  "RESULT without its \"body\", and that body, a string or octets, as the octets beside it."
+  (let ((body (and (hash-table-p result) (gethash "body" result))))
+    (if body
+        (let ((rest (object)))
+          (maphash (lambda (key value)
+                     (unless (string= key "body") (setf (gethash key rest) value)))
+                   result)
+          (values rest (list (if (stringp body) (utf-8 body) body))))
+        result)))
 
 ;;; The loopback bridge answers a Lisp error with the name of its type.
 (define-condition js-error (error)
@@ -50,27 +61,37 @@ NIL (no body: a streamed one)."
 (defvar *backend*)
 (defvar *emit* nil "What gives the last http.fetch its results.")
 
-(defun call-with-browser (send refused thunk)
-  (let* ((*bridge* (bridge:make-loopback-bridge))
+(defvar *sent-octets* '() "The octet vectors beside the last http.send or http.fetch.")
+
+(defun call-with-browser (send refused native thunk)
+  (let* ((*bridge* (bridge:make-loopback-bridge :octets native))
          (*backend* (fetch:make-fetch-backend))
          (*client* (hp:make-http-client *backend*))
-         (*emit* nil))
+         (*emit* nil)
+         (*sent-octets* '()))
     (bridge:loopback-register *bridge* "http.refusedHeaders"
                               (lambda (args)
                                 (remove-if-not (lambda (name) (member name refused :test #'string=))
                                                (map 'vector (lambda (header) (aref header 0))
                                                     (gethash "headers" args)))))
-    (bridge:loopback-register *bridge* "http.send" send)
+    (bridge:loopback-register *bridge* "http.send"
+                              (lambda (args &optional octets)
+                                (setf *sent-octets* octets)
+                                (body-apart (funcall send args))))
     (bridge:loopback-register *bridge* "http.fetch"
-                              (lambda (args emit) (declare (ignore args)) (setf *emit* emit))
+                              (lambda (args emit &optional octets)
+                                (declare (ignore args))
+                                (setf *sent-octets* octets
+                                      *emit* emit))
                               :async t)
     (bridge:with-js-bridge (*bridge*)
       (funcall thunk))))
 
-(defmacro with-browser ((&key (send '(constantly (answer 200 "ok"))) refused) &body body)
+(defmacro with-browser ((&key (send '(constantly (answer 200 "ok"))) refused (native t)) &body body)
   "Run BODY with a browser whose http.send is the function SEND and that refuses the headers
-REFUSED. http.fetch leaves its results to EMIT and PUMP."
-  `(call-with-browser ,send ,refused (lambda () ,@body)))
+REFUSED. http.fetch leaves its results to EMIT and PUMP. With NATIVE NIL the bridge cannot
+move octets."
+  `(call-with-browser ,send ,refused ,native (lambda () ,@body)))
 
 (defun request (method url &rest options)
   (apply #'hp:make-http-request :method method :url url options))
@@ -88,5 +109,6 @@ REFUSED. http.fetch leaves its results to EMIT and PUMP."
 
 (defun emit (value &rest options)
   "One result of http.fetch, delivered."
-  (apply *emit* value options)
+  (multiple-value-bind (value octets) (body-apart value)
+    (apply *emit* value :octets octets options))
   (bridge:loopback-pump *bridge*))

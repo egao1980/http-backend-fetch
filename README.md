@@ -31,7 +31,7 @@ A streamed response. `on-data` is called when a chunk has come, at the end and o
  :error-callback #'report)
 ```
 
-In the worker's script, load the file after `js-bridge.js`: `importScripts('miser-worker.js', 'js-bridge.js', 'http-fetch.js')`. The system registers it as the JavaScript module `"http-fetch"`, so a build finds it with `(js-bridge-protocol:js-modules)`.
+In the worker's script, load the file after `js-bridge.js`: `importScripts('miser-worker.js', 'js-bridge.js', 'http-fetch.js')`, and give the VM to `jsBridge.attach` (see [Bodies](#bodies)). The system registers it as the JavaScript module `"http-fetch"`, so a build finds it with `(js-bridge-protocol:js-modules)`.
 
 ## One thread
 
@@ -43,15 +43,16 @@ In the worker's script, load the file after `js-bridge.js`: `importScripts('mise
 
 ## Bodies
 
-The bridge carries JSON, so a body crosses it as text:
+A body crosses the bridge as octets beside the JSON. Whole requests in headless Edge 159, from the page to the worker and back, with a server on the same machine (medians, `run.js SITE BROWSER --measure`):
 
-| | Travels as | Cost on Miser's wasm VM, about |
-|---|---|---|
-| response, or a chunk of one, that is UTF-8 | text | 1.2 s per MB |
-| any other response | base64 | 2.4 s per MB |
-| request | base64 | 2.8 s per MB |
+| | 100 octets | 1 MiB | 8 MiB | 1 MiB with 0.1.0 |
+|---|---|---|---|---|
+| response, binary | 3.4 ms | 9.5 ms | 45.5 ms | 1187 ms |
+| response, UTF-8 | 3.0 ms | 11.0 ms | 49.6 ms | 1041 ms |
+| request | 2.6 ms | 12.9 ms | 47.2 ms | 1562 ms |
+| streamed response, binary | | 7.8 ms | 37.6 ms | 1239 ms |
 
-Either way `response-body` is octets. A bridge that carries bytes would remove most of this: [js-bridge-protocol#4](https://github.com/egao1980/js-bridge-protocol/issues/4). A request body from a stream, a multipart or a content-coded one is read into memory first.
+This needs a bridge that moves octets natively: with `js-bridge-backend-miser` 0.2.0 the worker's script calls `jsBridge.attach(miser)`. Without it bodies still arrive, as base64, at the old cost. A request body from a stream, a multipart or a content-coded one is read into memory first.
 
 ## What the browser decides
 

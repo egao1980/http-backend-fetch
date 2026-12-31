@@ -390,6 +390,44 @@
           "failures" (coerce (reverse *failures*) 'vector)
           "notes" (coerce (reverse *notes*) 'vector)))
 
+;;; Measurements: run.js SITE BROWSER --measure. Each moves one body and gives its length;
+;;; the time is taken outside.
+(defvar *upload* nil "The body of the uploads.")
+
+(bridge:define-operation "prepare" (args)
+  (setf *base* (gethash "base" args)
+        hp:*http-client* (hp:make-http-client hp:*http-backend*)
+        *upload* (make-array (gethash "octets" args) :element-type '(unsigned-byte 8)
+                                                     :initial-element 200))
+  t)
+
+(bridge:define-operation "download" (path)
+  (length (hp:response-body (http:get (url path)))))
+
+(bridge:define-operation "upload" (path)
+  (parse-integer (text (http:post (url path) :content *upload*))))
+
+(bridge:define-operation "download-stream" (path)
+  (setf *failures* '() *notes* '())
+  (let ((buffer (make-array 65536 :element-type '(unsigned-byte 8)))
+        (octets 0)
+        (began (get-internal-real-time)))
+    (send-async :get path :want-stream t
+                :then (lambda (response)
+                        (let ((body (hp:response-body response)))
+                          (setf (hp:body-pipe-on-data body)
+                                (lambda ()
+                                  (loop while (listen body)
+                                        for end = (hp:stream-read-available body buffer)
+                                        until (zerop end)
+                                        do (incf octets end))
+                                  (when (hp:http-body-pipe-eof-p body)
+                                    (note "~d" octets)
+                                    (note "~,1f" (/ (- (get-internal-real-time) began)
+                                                    (/ internal-time-units-per-second 1000.0)))
+                                    (finish))))))))
+  t)
+
 (defun start (text)
   "Called by JavaScript once."
   (declare (ignore text))

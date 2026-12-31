@@ -117,7 +117,7 @@ sends its own; this one would only make a request to another origin need permiss
   (if seconds (max 1 (round (* 1000 seconds))) :null))
 
 (defun browser-request (client request &key blocking)
-  "REQUEST as js/http-fetch.js takes it."
+  "REQUEST as js/http-fetch.js takes it, and its body: a list of one octet vector, or NIL."
   (let ((method (string-upcase (hp:http-request-method request)))
         (timeout (hp:effective-timeout request client))
         (stream (and (not blocking) (hp:http-request-want-stream request))))
@@ -127,16 +127,14 @@ sends its own; this one would only make a request to another origin need permiss
              :message (format nil "the browser does not let a script send ~A" method)))
     (check-options client request blocking)
     (multiple-value-bind (octets body-headers) (request-body method request)
-      (object "method" method
-              "url" (hp:http-request-url request)
-              "headers" (json-headers (request-headers client request body-headers))
-              "body" (if octets
-                         (encoding-protocol:encode octets :encoding :base64)
-                         :null)
-              "credentials" (string-downcase (credentials request))
-              "timeoutMs" (milliseconds (hp:timeout-total timeout))
-              "readTimeoutMs" (milliseconds (hp:timeout-read timeout))
-              "maxBody" (or (and (not stream)
-                                 (hp:client-response-limit client :max-response-body-octets))
-                            :null)
-              "stream" (and stream t)))))
+      (values (object "method" method
+                      "url" (hp:http-request-url request)
+                      "headers" (json-headers (request-headers client request body-headers))
+                      "credentials" (string-downcase (credentials request))
+                      "timeoutMs" (milliseconds (hp:timeout-total timeout))
+                      "readTimeoutMs" (milliseconds (hp:timeout-read timeout))
+                      "maxBody" (or (and (not stream)
+                                         (hp:client-response-limit client :max-response-body-octets))
+                                    :null)
+                      "stream" (and stream t))
+              (and octets (list octets))))))

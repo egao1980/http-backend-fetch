@@ -5,11 +5,11 @@ importScripts('miser-worker.js', 'js-bridge.js', 'http-fetch.js');
 jsBridge.register('cases.sleep', (ms) => new Promise((resolve) => setTimeout(resolve, ms)));
 
 async function start() {
-  const miser = await createMiser({
+  const miser = jsBridge.attach(await createMiser({
     hostFunctions: jsBridge.hostFunctions,
     print: (line) => console.log(line),
     printErr: (line) => console.error(line),
-  });
+  }));
   miser.boot(new Uint8Array(await (await fetch('cases.mir')).arrayBuffer()));
   miser.call('http-fetch-cases:start', '');
   jsBridge.connect((text) => miser.call('http-fetch-cases:entry', text));
