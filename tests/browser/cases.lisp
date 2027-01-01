@@ -212,10 +212,17 @@
   (check (equal "1" (ref (json (http:get (other-url "/get?allow=x-mine") :headers '(("X-Mine" . "1"))))
                          "headers" "x-mine"))))
 
+(defun check-sentences (condition)
+  "The browser's message and ours are two sentences, with one full stop between them."
+  (let* ((text (princ-to-string condition))
+         (end (search " The browser does not say why: " text)))
+    (check (and end (char= #\. (char text (1- end))) (char/= #\. (char text (- end 2)))))))
+
 (defcase "nobody listens" (:browser t)
   (let ((condition (failure (lambda () (http:get "http://127.0.0.1:1/")))))
     (note "~a: ~a" (type-of condition) condition)
-    (check (typep condition 'hp:http-connection-error))))
+    (check (typep condition 'hp:http-connection-error))
+    (check-sentences condition)))
 
 (defcase "a body over the limit" (:browser t)
   (http:with-client (client :defaults '(:max-response-body-octets 100))

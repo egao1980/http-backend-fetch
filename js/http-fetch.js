@@ -26,7 +26,8 @@
     const reasons = here === undefined || here === there
       ? `no connection to ${there}, it broke, or too many redirects`
       : `no connection to ${there}, or that server does not allow requests from ${here} (CORS)`;
-    return named('NetworkError', `${error.message} The browser does not say why: ${reasons}.`);
+    const message = error.message.replace(/\.?$/, '.'); // some browsers end it with a full stop
+    return named('NetworkError', `${message} The browser does not say why: ${reasons}.`);
   }
 
   const timeoutError = (what, ms) => named('TimeoutError', `${what} ${ms / 1000} s`);
