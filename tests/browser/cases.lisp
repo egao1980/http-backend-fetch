@@ -212,10 +212,17 @@
   (check (equal "1" (ref (json (http:get (other-url "/get?allow=x-mine") :headers '(("X-Mine" . "1"))))
                          "headers" "x-mine"))))
 
+(defun check-sentences (condition)
+  "The browser's message and ours are two sentences, with one full stop between them."
+  (let* ((text (princ-to-string condition))
+         (end (search " The browser does not say why: " text)))
+    (check (and end (char= #\. (char text (1- end))) (char/= #\. (char text (- end 2)))))))
+
 (defcase "nobody listens" (:browser t)
   (let ((condition (failure (lambda () (http:get "http://127.0.0.1:1/")))))
     (note "~a: ~a" (type-of condition) condition)
-    (check (typep condition 'hp:http-connection-error))))
+    (check (typep condition 'hp:http-connection-error))
+    (check-sentences condition)))
 
 (defcase "a body over the limit" (:browser t)
   (http:with-client (client :defaults '(:max-response-body-octets 100))
@@ -270,8 +277,59 @@
 
 (defcase "async: nobody listens" ()
   (send-async :get "http://127.0.0.1:1/" :catch (lambda (condition)
+                                                  (note "~a: ~a" (type-of condition) condition)
                                                   (check (typep condition 'hp:http-connection-error))
+                                                  (check-sentences condition)
                                                   (finish))))
+
+;;;; The browser's HTTP cache. /cached/ID/AGE says how often the server was asked for it.
+
+(defun check-cache (path steps)
+  "Ask for PATH once for each of STEPS, lists of the request's :EXTRAS and the text to get,
+or the type of the failure. Then finish."
+  (if (null steps)
+      (finish)
+      (destructuring-bind (extras expected) (first steps)
+        (flet ((got (value)
+                 (unless (equal expected value)
+                   (push (format nil "~a ~s: ~s, not ~s" path extras value expected) *failures*))
+                 (check-cache path (rest steps))))
+          (send-async :get path :extras extras
+                      :then (lambda (response) (got (text response)))
+                      :catch (lambda (condition) (got (type-of condition))))))))
+
+(defcase "async: cache modes of a request" (:browser t)
+  (check-cache "/cached/modes/600" '((() "1")
+                                     (() "1") ; the browser's cache, the server is not asked
+                                     ((:cache :no-store) "2")
+                                     (() "1") ; and that answer was not kept
+                                     ((:cache :reload) "3")
+                                     (() "3") ; this one was
+                                     ((:cache :no-cache) "4")
+                                     (() "4"))))
+
+(defcase "async: a stale answer, and force-cache" (:browser t)
+  (check-cache "/cached/stale/0" '((() "1") (() "2") ((:cache :force-cache) "2"))))
+
+(defcase "async: the cache mode of the backend" (:browser t)
+  (setf hp:*http-backend* (http-backend-fetch:make-fetch-backend :cache :no-store))
+  (check-cache "/cached/backend/600" '((() "1") (() "2")
+                                       ((:cache :reload) "3")
+                                       ((:cache :default) "3"))))
+
+(defcase "async: a server that is gone, with and without the cache" (:browser t)
+  (check-cache "/cached/gone/600/1" '((() "1")
+                                      (() "1") ; no failure: the default mode hides it
+                                      ((:cache :no-store) hp:http-connection-error)
+                                      ((:cache :no-cache) hp:http-connection-error)
+                                      ((:cache :reload) hp:http-connection-error))))
+
+(defcase "send: the header cache-control: no-cache in place of a cache mode" (:browser t)
+  (flet ((got (&rest options) (text (apply #'http:get (url "/cached/send/600") options))))
+    (check (equal "1" (got)))
+    (check (equal "1" (got)))
+    (check (equal "2" (got :headers '(("cache-control" . "no-cache")))))
+    (check (equal "2" (got)))))
 
 (defcase "async: a CORS refusal" (:browser t)
   (send-async :get (other-url "/get") :catch (lambda (condition)
@@ -378,6 +436,7 @@
         *failures* '()
         *notes* '()
         *done* t
+        hp:*http-backend* (http-backend-fetch:make-fetch-backend)
         hp:*http-client* (hp:make-http-client hp:*http-backend*))
   (let ((condition (failure (third (find (gethash "name" args) *cases* :key #'first :test #'string=)))))
     (when condition

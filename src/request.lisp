@@ -70,6 +70,27 @@ request's :EXTRAS."
     (check-type credentials (member :same-origin :include :omit))
     credentials))
 
+(deftype cache-mode ()
+  "How a request uses the browser's HTTP cache (Fetch standard, request cache mode).
+\"only-if-cached\" is not here: the browser allows it for a kind of request we never make."
+  '(member :default :no-store :no-cache :reload :force-cache))
+
+(defun cache-mode-message (mode)
+  (format nil "~S is not a cache mode: :default, :no-store, :no-cache, :reload or :force-cache"
+          mode))
+
+(defun cache-mode (request default blocking)
+  "The cache mode of REQUEST: the :CACHE of its :EXTRAS, or DEFAULT, that of the backend.
+REFUSE one that is none and, with BLOCKING, any but :DEFAULT."
+  (let ((mode (getf (hp:http-request-extras request) :cache default)))
+    (unless (typep mode 'cache-mode)
+      (refuse :cache (cache-mode-message mode))
+      (setf mode default))
+    (when (and blocking (not (eq mode :default)))
+      (refuse :cache "a synchronous request has no cache mode; use send-async")
+      (setf mode :default))
+    mode))
+
 (defun request-body (method request)
   "The body of REQUEST as octets or NIL, and the headers that describe it."
   (when (hp:http-body-pipe-p (hp:http-request-content request))
@@ -116,8 +137,9 @@ sends its own; this one would only make a request to another origin need permiss
 (defun milliseconds (seconds)
   (if seconds (max 1 (round (* 1000 seconds))) :null))
 
-(defun browser-request (client request &key blocking)
-  "REQUEST as js/http-fetch.js takes it, and its body: a list of one octet vector, or NIL."
+(defun browser-request (client request &key blocking (cache :default))
+  "REQUEST as js/http-fetch.js takes it, and its body: a list of one octet vector, or NIL.
+CACHE is the cache mode of the backend."
   (let ((method (string-upcase (hp:http-request-method request)))
         (timeout (hp:effective-timeout request client))
         (stream (and (not blocking) (hp:http-request-want-stream request))))
@@ -126,11 +148,13 @@ sends its own; this one would only make a request to another origin need permiss
              :operation :method
              :message (format nil "the browser does not let a script send ~A" method)))
     (check-options client request blocking)
+    (setf cache (cache-mode request cache blocking))
     (multiple-value-bind (octets body-headers) (request-body method request)
       (values (object "method" method
                       "url" (hp:http-request-url request)
                       "headers" (json-headers (request-headers client request body-headers))
                       "credentials" (string-downcase (credentials request))
+                      "cache" (string-downcase cache)
                       "timeoutMs" (milliseconds (hp:timeout-total timeout))
                       "readTimeoutMs" (milliseconds (hp:timeout-read timeout))
                       "maxBody" (or (and (not stream)
