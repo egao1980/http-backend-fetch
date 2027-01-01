@@ -1,12 +1,24 @@
 (in-package #:http-backend-fetch)
 
-(defclass fetch-backend (hp:http-backend) ()
+(defclass fetch-backend (hp:http-backend)
+  ((cache :initarg :cache :initform :default :reader fetch-backend-cache
+          :documentation "How its requests use the browser's HTTP cache: :DEFAULT, :NO-STORE,
+:NO-CACHE, :RELOAD or :FORCE-CACHE. A request's :EXTRAS (:CACHE mode) goes before it."))
   (:default-initargs :name "fetch")
   (:documentation "The browser as an HTTP client. It calls js/http-fetch.js over
 JS-BRIDGE-PROTOCOL:*JS-BRIDGE*."))
 
-(defun make-fetch-backend ()
-  (make-instance 'fetch-backend))
+(defmethod initialize-instance :after ((backend fetch-backend) &key)
+  (with-slots (cache) backend
+    (unless (typep cache 'cache-mode)
+      (cerror "Use the browser's default, :DEFAULT."
+              'hp:unsupported-operation :operation :cache :message (cache-mode-message cache))
+      (setf cache :default))))
+
+(defun make-fetch-backend (&key (cache :default))
+  "The browser as an HTTP client. CACHE is the cache mode of its requests: :DEFAULT, :NO-STORE,
+:NO-CACHE, :RELOAD or :FORCE-CACHE. Any other signals HTTP-PROTOCOL:UNSUPPORTED-OPERATION."
+  (make-instance 'fetch-backend :cache cache))
 
 (defmethod hp:backend-http-versions ((backend fetch-backend))
   '(:http/1.1 :http/2))
@@ -27,7 +39,8 @@ JS-BRIDGE-PROTOCOL:*JS-BRIDGE*."))
 (defmethod hp:send ((backend fetch-backend) client request &key)
   (let ((token (hp:http-request-token request)))
     (when token (event:check-cancel token)))
-  (multiple-value-bind (payload body) (browser-request client request :blocking t)
+  (multiple-value-bind (payload body) (browser-request client request
+                                                       :blocking t :cache (fetch-backend-cache backend))
     (hp:call-with-retry
      request client
      (lambda ()
@@ -97,7 +110,8 @@ or of a streamed one first the response, then the chunks, then a result without 
          (reason (and token (event:cancel-token-reason token))))
     (if reason
         (end-exchange handle reason)
-        (multiple-value-bind (payload body) (browser-request client request)
+        (multiple-value-bind (payload body) (browser-request client request
+                                                             :cache (fetch-backend-cache backend))
           (setf (handle-call handle)
                 (bridge:js-call-async
                  "http.fetch" payload

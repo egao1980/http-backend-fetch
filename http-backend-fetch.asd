@@ -1,5 +1,5 @@
 (defsystem "http-backend-fetch"
-  :version "0.2.0"
+  :version "0.3.0"
   :description "http-protocol client backend for a Lisp image in a web worker: the browser makes the requests, through synchronous XMLHttpRequest (send) and fetch (send-async, streams, cancellation)"
   :author "Nikolai Matiushev"
   :license "MIT"

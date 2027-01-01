@@ -5,8 +5,9 @@
 //   http.send             a synchronous XMLHttpRequest: the whole response
 //   http.fetch            fetch: the response as later results; canceled by call.signal
 //
-// A request is { method, url, headers: [[name, value]], credentials, timeoutMs,
-// readTimeoutMs, maxBody, stream }; null for what is not set. A response is { status, url,
+// A request is { method, url, headers: [[name, value]], credentials, cache,
+// timeoutMs, readTimeoutMs, maxBody, stream }; null for what is not set. CACHE is the
+// browser's cache mode, for http.fetch only: XMLHttpRequest has none. A response is { status, url,
 // headers }. Bodies are octets beside the value: a request's when it has one, a response's
 // when it is not empty. With STREAM, http.fetch emits the response without a body, one
 // result with octets for each chunk, and one without, { end: true }.
@@ -64,7 +65,7 @@
     }, bytes);
   });
 
-  async function run({ method, url, headers, credentials, timeoutMs, readTimeoutMs, maxBody, stream }, call) {
+  async function run({ method, url, headers, credentials, cache, timeoutMs, readTimeoutMs, maxBody, stream }, call) {
     const controller = new AbortController();
     call.signal.addEventListener('abort', () => controller.abort());
     const abortAfter = (ms, what) => (ms === null ? undefined : setTimeout(
@@ -84,7 +85,7 @@
     };
     try {
       const request = new Request(url, {
-        method, headers, body: call.octets[0], credentials, signal: controller.signal,
+        method, headers, body: call.octets[0], credentials, cache, signal: controller.signal,
       });
       const response = await step(fetch(request), (error) => networkError(error, url));
       const head = { status: response.status, url: response.url, headers: [...response.headers] };

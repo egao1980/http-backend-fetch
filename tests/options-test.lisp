@@ -25,6 +25,7 @@
      (:read-timeout '(:timeout (:read 1 :total 5)))
      (:want-stream '(:want-stream t))
      (:credentials '(:extras (:credentials :omit)))
+     (:cache '(:extras (:cache :no-store)))
      (:content '(:content "body")))
   (with-browser ()
     (testing "unhandled: an error, and nothing is sent"
@@ -85,6 +86,66 @@
   (with-browser ()
     (send :get "http://a.example/" :extras '(:credentials :include))
     (ok (equal "include" (gethash "credentials" (sent))))))
+
+;;; The browser's cache mode: of the backend, and of a request.
+
+(defun fetched-cache (mode &rest options)
+  "The cache mode http.fetch gets from a request with OPTIONS on a backend with MODE."
+  (let ((*backend* (if mode (fetch:make-fetch-backend :cache mode) (fetch:make-fetch-backend))))
+    (hp:send-async *backend* *client* (apply #'request :get "http://a.example/" options))
+    (gethash "cache" (sent "http.fetch"))))
+
+(deftest-parametrize the-cache-mode
+    ((mode options expected)
+     (nil '() "default")
+     (:default '() "default")
+     (:no-store '() "no-store")
+     (:no-cache '() "no-cache")
+     (:reload '() "reload")
+     (:force-cache '() "force-cache")
+     (nil '(:extras (:cache :no-store)) "no-store")
+     (:no-store '(:extras (:cache :default)) "default")
+     (:no-store '(:extras (:credentials :omit :cache :reload)) "reload"))
+  (with-browser ()
+    (ok (equal expected (apply #'fetched-cache mode options)))))
+
+(deftest the-cache-mode-of-a-backend-can-be-read
+  (ok (eq :default (fetch:fetch-backend-cache (fetch:make-fetch-backend))))
+  (ok (eq :no-store (fetch:fetch-backend-cache (fetch:make-fetch-backend :cache :no-store)))))
+
+(deftest-parametrize an-invalid-cache-mode-is-refused
+    ((mode)
+     (:only-if-cached)
+     (:no-such-mode)
+     ("no-store")
+     ('nil))
+  (with-browser ()
+    (testing "on a backend"
+      (ok (signals (fetch:make-fetch-backend :cache mode) 'hp:unsupported-operation))
+      (let ((backend nil))
+        (ok (equal '(:cache)
+                   (refusals (lambda () (setf backend (fetch:make-fetch-backend :cache mode))))))
+        (ok (eq :default (fetch:fetch-backend-cache backend)))))
+    (testing "on a request: nothing is sent, CONTINUE sends it with the mode of the backend"
+      (ok (signals (fetched-cache :no-store :extras (list :cache mode)) 'hp:unsupported-operation))
+      (ok (null (sent "http.fetch")))
+      (let ((sent nil))
+        (ok (equal '(:cache)
+                   (refusals (lambda ()
+                               (setf sent (fetched-cache :no-store :extras (list :cache mode)))))))
+        (ok (equal "no-store" sent))))))
+
+(deftest a-synchronous-request-has-no-cache-mode
+  (with-browser ()
+    (let ((*backend* (fetch:make-fetch-backend :cache :no-store)))
+      (testing "the mode of the backend is refused too"
+        (ok (signals (send :get "http://a.example/") 'hp:unsupported-operation))
+        (ok (null (sent)))
+        (ok (equal '(:cache) (refusals (lambda () (send :get "http://a.example/")))))
+        (ok (sent)))
+      (testing "a request can take it back"
+        (ok (null (refusals (lambda ()
+                              (send :get "http://a.example/" :extras '(:cache :default))))))))))
 
 (deftest no-proxy-lookup
   (with-browser ()

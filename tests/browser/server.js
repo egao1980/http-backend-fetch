@@ -77,6 +77,12 @@ function start(site) {
         attempts.set(rest[0], n);
         return send(n === 1 ? 503 : 200, `attempt ${n}`);
       }
+      case 'cached': { // cached/ID/AGE/LIMIT: how often it was asked for, good for AGE s; no answer after LIMIT times
+        const n = (attempts.get(url.pathname) ?? 0) + 1;
+        attempts.set(url.pathname, n);
+        if (rest[2] && n > Number(rest[2])) return response.destroy();
+        return send(200, String(n), { 'Cache-Control': `max-age=${rest[1]}` });
+      }
       case 'break': // a body that ends before its Content-Length
         response.writeHead(200, { 'Content-Length': 1000 }).write('the beginning');
         await sleep(100);

@@ -74,10 +74,36 @@ An option that the browser does not leave to a script is never dropped silently:
 | `:want-stream` | in `send` | `continue`: a stream over the whole body |
 | `:retry` | in `send-async` | one attempt |
 | `:credentials` | `:omit` in `send` | see below |
+| `:cache` | what is no cache mode; in `send` any but `:default` | see [below](#the-browsers-cache). `continue`: the backend's mode, in `send` `:default` |
 
 There is no way to go on with the methods `CONNECT`, `TRACE` and `TRACK`, with an `http-body-pipe` as the request body, or with a forced `:http-version` (`http-version-not-available`).
 
 `:extras '(:credentials :include)` sends cookies to another origin too; `:omit` sends none. The default is `:same-origin`.
+
+## The browser's cache
+
+By default the browser may answer a request from its HTTP cache. If the last answer came with `Cache-Control: max-age=600` (GitHub Pages sends that), a request within ten minutes gets it again, **also when the network is off: a 200 and no `http-connection-error`**. A request that has to reach the server needs another [cache mode](https://developer.mozilla.org/en-US/docs/Web/API/Request/cache), on the backend or on the request, which wins:
+
+```lisp
+(http-backend-fetch:make-fetch-backend :cache :no-store)          ; for all its requests
+
+(http-protocol:make-http-request :method :get :url "/board.json"
+                                 :extras '(:cache :no-cache))     ; for this one
+```
+
+| Mode | Asks the server | Keeps the answer |
+|---|---|---|
+| `:default` | when the kept answer is too old, or there is none | yes |
+| `:no-cache` | always; the server may say that the kept answer is still good (`ETag`) | yes |
+| `:reload` | always | yes |
+| `:no-store` | always | no |
+| `:force-cache` | only when nothing is kept, however old | yes |
+
+- Offline, `:no-cache`, `:reload` and `:no-store` signal `http-connection-error`. A service worker that answers the request itself goes before all of this.
+- Anything else (`:only-if-cached` too, which the browser does not allow here) signals `unsupported-operation`, in `make-fetch-backend` already. `continue` goes on with `:default` there.
+- `send` has no cache mode, because `XMLHttpRequest` has none: with a mode other than `:default`, the backend's included, it signals `unsupported-operation`. `:extras '(:cache :default)` takes the backend's mode back for one request. In Chrome the header `cache-control: no-cache` has the effect of `:reload`; to another origin it needs the server's permission (CORS).
+
+Checked in headless Chrome 160, not in Firefox or Safari.
 
 ## Failures
 

@@ -44,7 +44,7 @@ async function inBrowser(base) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'http-fetch-cases-'));
   const port = 9800 + Math.floor(Math.random() * 150);
   const child = spawn(browser, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
-    '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
+    '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', 'about:blank'], { stdio: 'ignore' });
   const close = async () => {
     // Stop the process tree this script started: the children outlive the launcher.
     if (process.platform === 'win32') {
